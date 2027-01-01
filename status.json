@@ -1,1 +1,18 @@
-{"checked": "", "ok": 0, "fail": 0, "error": "", "logs": [], "waiting": [], "history": []}
+{
+ "checked": "2027-01-01 14:19",
+ "ok": 0,
+ "fail": 0,
+ "error": "",
+ "logs": [],
+ "waiting": [
+  {
+   "vid": "Lp0wSrXmk2I",
+   "board": "수요저녁",
+   "date": "2026-12-23",
+   "subject": "고난 받는 종의 노래(2)",
+   "word": "이사야 53:7-12",
+   "status": "비슷한 글 있음 - 직접 확인"
+  }
+ ],
+ "history": []
+}
