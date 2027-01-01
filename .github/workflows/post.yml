@@ -1,0 +1,46 @@
+name: homepage-post
+on:
+  schedule:            # UTC 기준 → 한국 시간 00:10, 06:10, 22:10
+    - cron: "10 15 * * *"
+    - cron: "10 21 * * *"
+    - cron: "10 13 * * *"
+  workflow_dispatch:
+    inputs:
+      vids:
+        description: "직접 고른 영상 ID (비워 두면 새 영상 전부)"
+        required: false
+        default: ""
+permissions:
+  contents: write
+concurrency:
+  group: homepage-post
+  cancel-in-progress: false
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TZ: Asia/Seoul
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet requests playwright
+      - name: post
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          ADMIN_ID: ${{ secrets.ADMIN_ID }}
+          ADMIN_PW: ${{ secrets.ADMIN_PW }}
+          VIDS: ${{ inputs.vids }}
+        run: python auto_post.py
+      - name: save status
+        if: always()
+        run: |
+          git config user.name "homepage-bot"
+          git config user.email "homepage-bot@users.noreply.github.com"
+          git add status.json
+          git diff --cached --quiet || git commit -m "status"
+          git pull --rebase --quiet
+          git push --quiet
