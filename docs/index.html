@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>홈페이지 영상 올리기</title>
+<style>
+:root{--bg:#f4f5f2;--card:#fff;--ink:#1f2a24;--sub:#5d6a63;--line:#d9ded9;--main:#1f6b4a;--bad:#a8321f}
+@media(prefers-color-scheme:dark){:root{--bg:#151a17;--card:#1f2622;--ink:#edf2ee;--sub:#a3b0a8;--line:#36403a;--main:#3f9a70;--bad:#ff9a86}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.6 system-ui,"Malgun Gothic",sans-serif}
+main{max-width:640px;margin:0 auto;padding:24px 16px 48px}h1{font-size:25px;margin:0 0 4px}h2{font-size:19px;margin:0 0 8px}
+.sub{color:var(--sub);margin:0;font-size:16px}section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-top:16px}
+button{font:inherit;font-weight:700;width:100%;min-height:56px;border:0;border-radius:10px;background:var(--main);color:#fff;cursor:pointer;margin-top:12px}
+button:disabled{opacity:.5}button.plain{background:none;color:var(--sub);font-weight:400;min-height:44px;text-decoration:underline}
+input[type=password]{font:inherit;width:100%;min-height:52px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+label.row{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line)}label.row input{width:24px;height:24px;flex:none;margin-top:3px}
+ul{margin:0;padding:0;list-style:none}li{padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.bad{color:var(--bad)}[hidden]{display:none!important}
+</style></head><body><main>
+<h1>홈페이지 영상 올리기</h1><p class="sub">매일 자정이 지나면 자동으로 올라갑니다.</p>
+<section id="setup" hidden><h2>처음 한 번만</h2><p class="sub">받으신 실행 열쇠를 붙여 넣어 주세요. 이 기기에만 저장됩니다.</p>
+<form id="f"><input type="password" id="key" aria-label="실행 열쇠" autocomplete="off"><button>저장</button></form></section>
+<section><h2>최근 확인</h2><p id="state" role="status">불러오는 중입니다...</p>
+<button id="go" hidden>지금 확인하고 올리기</button></section>
+<section id="wait" hidden><h2>직접 확인이 필요한 영상</h2><p class="sub">비슷한 글이 있어 자동으로 올리지 않았습니다. 홈페이지에 없는 것만 골라 주세요.</p>
+<div id="list"></div><button id="pick">고른 영상 올리기</button></section>
+<section><h2>올린 기록</h2><ul id="hist"></ul></section>
+<button class="plain" id="forget" hidden>이 기기에서 실행 열쇠 지우기</button>
+</main><script>
+// 주소가 https://계정.github.io/저장소/ 이므로 거기서 저장소를 알아낸다
+const owner = location.hostname.split('.')[0], repo = location.pathname.split('/')[1];
+const API = `https://api.github.com/repos/${owner}/${repo}`, $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let key = localStorage.getItem('runKey') || '', busy = false;
+async function api(path, opt = {}) {
+  const r = await fetch(API + path, {cache: 'no-store', ...opt, headers: {Accept: 'application/vnd.github+json', ...(key ? {Authorization: 'Bearer ' + key} : {}), ...opt.headers}});
+  if (r.status === 401) throw Error('실행 열쇠가 맞지 않거나 기간이 지났습니다. 열쇠를 다시 넣어 주세요.');
+  if (!r.ok) throw Error(r.status === 403 || r.status === 404 ? '실행 열쇠의 권한을 확인해 주세요.' : `연결하지 못했습니다 (${r.status}). 잠시 뒤 다시 해 주세요.`);
+  return r;
+}
+function say(t, bad) { $('state').textContent = t; $('state').className = bad ? 'bad' : ''; }
+function buttons() {
+  $('setup').hidden = !!key; $('go').hidden = $('forget').hidden = !key;
+  $('go').disabled = busy; $('pick').disabled = busy || !key;
+}
+async function load() {
+  const s = await (await api('/contents/status.json', {headers: {Accept: 'application/vnd.github.raw+json'}})).json();
+  if (!s.checked) say('아직 실행한 적이 없습니다.');
+  else if (s.error) say(`${s.checked} 중단됨: ${s.error}`, true);
+  else say(`${s.checked} 확인. ` + (s.ok || s.fail ? `올림 ${s.ok}개` + (s.fail ? `, 확인 필요 ${s.fail}개` : '') : '새로 올릴 영상이 없었습니다.'), s.fail > 0);
+  $('wait').hidden = !s.waiting.length;
+  $('list').replaceChildren(...s.waiting.map(v => {
+    const l = document.createElement('label'), c = document.createElement('input'), d = document.createElement('div'), b = document.createElement('strong'), p = document.createElement('p');
+    l.className = 'row'; c.type = 'checkbox'; c.value = v.vid; b.textContent = v.subject; p.className = 'sub';
+    p.textContent = [v.board, v.date, v.word, v.status].filter(Boolean).join(' · '); d.append(b, p); l.append(c, d); return l;
+  }));
+  $('hist').replaceChildren(...(s.history.length ? s.history : [{at: '', text: '아직 없습니다.'}]).map(h => {
+    const li = document.createElement('li'); li.textContent = `${h.at} ${h.text}`.trim(); return li;
+  }));
+}
+async function run(vids) {
+  busy = true; buttons();
+  try {
+    const runs = async () => (await (await api('/actions/workflows/post.yml/runs?event=workflow_dispatch&per_page=5')).json()).workflow_runs;
+    const seen = new Set((await runs()).map(r => r.id));
+    say('실행을 요청했습니다. 보통 1~3분 걸립니다...');
+    await api('/actions/workflows/post.yml/dispatches', {method: 'POST', body: JSON.stringify({ref: 'main', inputs: {vids: vids.join(',')}})});
+    for (let i = 0; i < 200; i++) {
+      await sleep(5000);
+      const r = (await runs()).find(r => !seen.has(r.id));
+      if (r && r.status === 'completed') { await load(); return; }
+      if (r) say(r.status === 'in_progress' ? '영상을 확인하고 올리는 중입니다...' : '차례를 기다리는 중입니다...');
+    }
+    say('아직 끝나지 않았습니다. 잠시 뒤 이 화면을 새로 열어 주세요.');
+  } catch (e) { say(e.message, true); } finally { busy = false; buttons(); }
+}
+$('f').onsubmit = e => { e.preventDefault(); const v = $('key').value.trim(); if (!v) return; key = v; localStorage.setItem('runKey', v); $('key').value = ''; buttons(); load().catch(e => say(e.message, true)); };
+$('forget').onclick = () => { key = ''; localStorage.removeItem('runKey'); buttons(); };
+$('go').onclick = () => run([]);
+$('pick').onclick = () => { const v = [...document.querySelectorAll('#list input:checked')].map(c => c.value); if (!v.length) return say('올릴 영상을 먼저 골라 주세요.'); if (confirm(`고른 영상 ${v.length}개를 홈페이지에 올릴까요?`)) run(v); };
+buttons(); load().catch(e => say(e.message, true));
+</script></body></html>
