@@ -10,6 +10,10 @@ on:
         description: "직접 고른 영상 ID (비워 두면 새 영상 전부)"
         required: false
         default: ""
+      repair:
+        description: "빠진 설교자·사진: check(점검만) / fix(채우기)"
+        required: false
+        default: ""
 permissions:
   contents: write
 concurrency:
@@ -34,6 +38,7 @@ jobs:
           ADMIN_ID: ${{ secrets.ADMIN_ID }}
           ADMIN_PW: ${{ secrets.ADMIN_PW }}
           VIDS: ${{ inputs.vids }}
+          REPAIR: ${{ inputs.repair }}
         run: python auto_post.py
       - name: save status
         if: always()
