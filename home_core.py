@@ -116,6 +116,15 @@ def field(desc, names):
     return ""
 
 
+# "설교자:" 없이 "이학진 목사" 처럼 이름과 직분만 줄 끝에 적힌 경우
+NAME_RE = re.compile(r"(?:^|/)[ \t]*([가-힣]{2,4})[ \t]*(담임목사|부목사|목사|전도사|강도사|선교사)[ \t]*$", re.M)
+
+
+def preacher_name(desc):
+    m = NAME_RE.search((desc or "").replace("\r", ""))
+    return f"{m.group(1)} {m.group(2)}" if m else ""
+
+
 DATE_RE = re.compile(r"(20\d\d|(?<!\d)\d\d)\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})(?!\d)\s*[.일]?")
 HASH_RE = re.compile(r"\s*#\S+")
 
@@ -183,6 +192,8 @@ def classify(cfg, v):
     subject = title if board == "성경읽기" else pick_subject(title, words_all(cfg))
     p_desc = field(desc, ["설교자", "설교", "말씀"]) if board != "성경읽기" else ""
     p_desc = re.sub(r"\s*(목사|부목사|전도사)$", r" \1", p_desc).strip()
+    if board not in ("성경읽기", "찬양대") and not re.search(r"(목사|전도사|강도사|선교사)$", p_desc):
+        p_desc = preacher_name(desc) or p_desc
     preacher = p_desc or sec.get("기본설교자", "").strip()
     if board == "성경읽기":
         word = HASH_RE.sub("", (desc.strip().splitlines() or [""])[0]).strip()
@@ -207,6 +218,7 @@ def borrow_from_live(items, lives):
             it["refs"], it["word"] = lv["refs"], lv["word"]
         if not it["preacher_from_desc"] and lv["preacher_from_desc"]:
             it["preacher"] = lv["preacher"]
+            it["preacher_from_desc"] = True
 
 
 # ---------------------------------------------------------------- 기록

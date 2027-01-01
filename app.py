@@ -10,10 +10,13 @@ import base64, contextlib, ctypes, datetime as dt, json, os, queue, re, tempfile
 from ctypes import wintypes
 from pathlib import Path
 
+import requests
+
 import home_core as core
 
 ACCOUNT_PATH = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "NamsungHomepageUploader" / "account.json"
 HEADLESS = True
+PUBLIC = "https://www.namsungch.com"
 
 
 class UserError(Exception):
@@ -264,6 +267,110 @@ def run_session(uid, pw, days, log, show_list, wait_choice, on_login=lambda: Non
             if need:
                 core.fill_thumbs(page, need)
         return ok, fail
+
+
+# 이미 올린 글의 수정 화면을 열어 빈칸(설교자·본문·사진)만 채운다. 내용이 제대로 안 열리면 저장하지 않는다.
+JS_REPAIR = r"""
+async ([pc, num, it, photo, save]) => {
+  const sleep = ms => new Promise(r => setTimeout(r, ms)), norm = s => (s || '').replace(/[^0-9A-Za-z가-힣]/g, '');
+  const f = document.createElement('iframe');
+  f.style.cssText = 'position:fixed;left:-3000px;top:0;width:1200px;height:900px';
+  document.body.appendChild(f);
+  try {
+    const first = new Promise(r => f.onload = r);
+    f.src = `/core/admin/vod/write.php?page=1&num=${num}&pageCode=${pc}`;
+    await first;
+    const w = f.contentWindow, d = f.contentDocument, ed = () => w.CKEDITOR && w.CKEDITOR.instances.boardContent;
+    for (let i = 0; i < 75; i++) { if (ed() && ed().status === 'ready') break; await sleep(200); }
+    await sleep(500);
+    const F = d.Write_Form; if (!F) return {err: '수정 화면을 불러오지 못함'};
+    const vf = [...F.elements].find(e => /^vodFile_\d+$/.test(e.name));
+    const body = ed() ? ed().getData().replace(/<[^>]+>|&nbsp;|\s/g, '').length : 0;
+    const info = {title: F.subject.value, day: [F.year, F.month, F.day].map(s => String(s.value).padStart(2, '0')).join('-'),
+                  preacher: F.preacher ? F.preacher.value : null, word: F.word ? F.word.value : null, video: vf ? vf.value : null, body};
+    if (norm(info.title) !== norm(it.title)) return {err: '수정 화면의 제목이 다르거나 비어 있음', info};
+    if (info.day !== it.date) return {err: '수정 화면의 날짜가 다름', info};
+    if (it.verses && !body) return {err: '수정 화면의 본문 내용이 비어 있음', info};
+    if (!vf || !vf.value.includes(it.vid)) return {err: '수정 화면의 영상 주소가 다르거나 비어 있음', info};
+    if (!save) return {ok: true, info};
+    if (F.preacher && !F.preacher.value.trim()) F.preacher.value = it.preacher;
+    if (F.word && !F.word.value.trim()) F.word.value = it.word;
+    if (photo) {
+      const bin = atob(photo), u = Uint8Array.from(bin, c => c.charCodeAt(0)), dt = new DataTransfer();
+      if (!F.thumbnail) return {err: '사진 칸 없음', info};
+      dt.items.add(new File([u], it.vid + '.jpg', {type: 'image/jpeg'})); F.thumbnail.files = dt.files;
+    }
+    let alerted = null; w.alert = m => { alerted = m; }; w.confirm = () => true;
+    const nav = new Promise(r => f.onload = r);
+    w.checkValue();
+    const done = await Promise.race([nav.then(() => true), sleep(30000).then(() => false)]);
+    return alerted ? {err: '경고창: ' + alerted, info} : done ? {ok: true, info} : {err: '응답 없음(30초)', info};
+  } finally { f.remove(); }
+}"""
+
+
+def public_rows(pc, pages):
+    """공개 게시판 목록에서 글 번호·날짜·제목·설교자·사진 유무를 읽는다."""
+    clean = lambda h: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", h).replace("&nbsp;", " ")).strip()
+    rows = {}
+    for p in range(1, pages + 1):
+        r = requests.get(f"{PUBLIC}/main/sub.html?pageCode={pc}&page={p}", timeout=20, headers={"Cache-Control": "no-cache"})
+        r.encoding = "utf-8"
+        for b in re.findall(r'(?s)<p class="number">\d+</p>(.*?<p class="date">[\d.]+</p>)', r.text):
+            num = re.search(r"num=(\d+)", b)
+            subj = re.search(r'(?s)<p class="subject".*?</p>', b)
+            person = re.search(r'(?s)<p class="person">(.*?)</p>', b)
+            if num and subj:
+                rows[num.group(1)] = {"num": num.group(1), "date": re.search(r'class="date">([\d.]+)</p>', b).group(1).replace(".", "-"),
+                                      "text": clean(re.sub(r"(?s)<i[ >].*?</i>", "", subj.group(0))),
+                                      "preacher": clean(person.group(1)) if person else "", "photo": f"/{num.group(1)}_thum" in b}
+    return list(rows.values())
+
+
+def find_blanks(items):
+    """유튜브 영상과 짝이 맞는 글 가운데 설교자나 사진이 빠진 글"""
+    out, pages = [], {}
+    for it in items:
+        pc = it["pageCode"]
+        if pc not in pages:
+            pages[pc] = public_rows(pc, 9 if pc == 14 else 3)
+        same = [x for x in pages[pc] if x["date"] == it["date"] and core.norm_title(x["text"]) == core.norm_title(it["subject"])]
+        if len(same) != 1:
+            continue
+        need = [n for n, on in (("설교자", not same[0]["preacher"] and it["use_verses"] and it["preacher_from_desc"]), ("사진", not same[0]["photo"])) if on]
+        if need:
+            out.append((it, same[0], need))
+    return out
+
+
+def run_repair(uid, pw, days, log, save):
+    """빠진 설교자와 사진을 채운다. save=False 면 고치지 않고 점검만 한다. (고친 수, 못 고친 수)"""
+    blanks = find_blanks(collect(core.load_cfg(), days))
+    log(f"빠진 것이 있는 글 {len(blanks)}개")
+    ok = fail = 0
+    if not blanks:
+        return ok, fail
+    with admin_page(uid, pw, log, lambda: None) as (page, _dialogs), tempfile.TemporaryDirectory(prefix="thumb_") as tmp:
+        for it, row, need in blanks:
+            label = f"[{it['board']}] {it['date']} {it['subject']} ({'·'.join(need)}{' ' + it['preacher'] if '설교자' in need else ''})"
+            try:
+                photo = core.thumb_file(it["vid"], tmp) if "사진" in need else None
+                if "사진" in need and not photo:
+                    raise RuntimeError("유튜브 썸네일을 받지 못함")
+                core.open_list(page, it["pageCode"])
+                res = page.evaluate(JS_REPAIR, [it["pageCode"], row["num"], dict(title=row["text"], date=it["date"], vid=it["vid"], preacher=it["preacher"],
+                                                word=it["word"], verses=it["use_verses"]), base64.b64encode(photo.read_bytes()).decode() if photo else "", save])
+                if res.get("err"):
+                    raise RuntimeError(f"{res['err']} {json.dumps(res.get('info') or {}, ensure_ascii=False)}")
+                ok += 1
+                log(("✓ 채움: " if save else "고칠 수 있음: ") + label)
+            except Exception as e:
+                fail += 1
+                log(f"✗ 그대로 둠: {label} - {str(e)[:300]}")
+    if save and ok:
+        left = len(find_blanks([b[0] for b in blanks]))
+        log(f"홈페이지에서 다시 확인: 아직 빠진 글 {left}개")
+    return ok, fail
 
 
 def run_cleanup(uid, pw, days, log, confirm, on_login=lambda: None):

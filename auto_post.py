@@ -73,5 +73,20 @@ def main():
     return 1 if error or fail else 0
 
 
+def repair(save):
+    core.CFG_PATH = HERE / "settings.ini"
+    load = core.load_cfg
+
+    def load_cfg():
+        cfg = load()
+        cfg["유튜브"]["API키"] = os.environ["YOUTUBE_API_KEY"]
+        return cfg
+    core.load_cfg = load_cfg
+    ok, fail = app.run_repair(os.environ["ADMIN_ID"], os.environ["ADMIN_PW"], 120, lambda m: print(m, flush=True), save)
+    print(f"끝: {'채움' if save else '고칠 수 있음'} {ok}개, 안 됨 {fail}개")
+    return 1 if fail else 0
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    mode = os.environ.get("REPAIR", "")
+    sys.exit(repair(mode == "fix") if mode in ("check", "fix") else main())
